@@ -140,6 +140,13 @@ export interface PaintCanvasHandle {
   selectAll: () => void
   invertSelection: () => void
   deleteSelection: () => void
+  /**
+   * Removes the selection with the Remove Tool's algorithm: its pixels are filled
+   * from their surroundings on the active layer, as one undo step; a moved
+   * selection's move stays its own step. A lifted selection is placed first, so
+   * what it covers where it sits is what gets removed. Clears the selection.
+   */
+  removeSelection: () => void
   getSelectionDataUrl: () => string | null
   /** The selection, or the whole image, with every layer flattened, as a PNG data URL. */
   getVisibleDataUrl: () => string
@@ -1877,6 +1884,38 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
     ],
   )
 
+  /**
+   * The Remove Tool: fills what `mask` (one byte per pixel) covers on the active
+   * layer from its surroundings, as one undo step. With `closeLoops`, also what
+   * the mask encloses, as a stroke drawn around an object does; a selection
+   * passes false, to remove only its own pixels. The fill arrives later; it is
+   * dropped when the active layer changed meanwhile where it would go (another
+   * layer, another size, or other pixels there). Nothing to remove, or a failure,
+   * changes nothing.
+   */
+  const runRemoval = useCallback(
+    (mask: Uint8Array, closeLoops = true) => {
+      const layerId = layers()[activeRef.current]?.id
+      const before = doc().clone()
+      removePendingRef.current = true
+      setRemovePending(true)
+      const apply = (removal: Removal | null) => {
+        if (!removal || layers()[activeRef.current]?.id !== layerId) return
+        if (!regionUnchanged(doc(), before, removal.rect)) return
+        editActiveLayer((surface) => writeRegion(surface, removal.rect, removal.pixels))
+      }
+      removeObjectRef
+        .current(before.width, before.height, before.data, mask, closeLoops)
+        .then(apply, () => {})
+        .finally(() => {
+          removePendingRef.current = false
+          setRemovePending(false)
+          setRemoveTrail(null)
+        })
+    },
+    [doc, editActiveLayer, layers],
+  )
+
   useImperativeHandle(
     ref,
     () => ({
@@ -2101,6 +2140,30 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
         editActiveLayer((surface) => fillSelection(surface, rect, maskRef.current, eraseColor()))
         updateSelection(null)
       },
+      removeSelection() {
+        // A removal still being worked out holds the layer; a new one is ignored,
+        // as new Remove strokes are while one is being worked out.
+        if (removePendingRef.current) return
+        acceptPending()
+        // What the selection covers where it sits: a lifted copy is placed first.
+        commitFloating()
+        const rect = selectionRef.current
+        if (!rect) return
+        const { width, height } = doc()
+        const selectionMask = maskRef.current
+        const mask = new Uint8Array(width * height)
+        // A selection can hang past the image edge (a move or resize dragged there);
+        // only the pixels on the image are marked, so no index wraps into another row.
+        for (let y = Math.max(0, rect.y); y < Math.min(height, rect.y + rect.height); y += 1) {
+          for (let x = Math.max(0, rect.x); x < Math.min(width, rect.x + rect.width); x += 1) {
+            if (isSelected(rect, selectionMask, x, y)) mask[y * width + x] = 1
+          }
+        }
+        updateSelection(null)
+        // Not with loops closed: a selection's own pixels are what gets removed,
+        // never the ones it happens to enclose.
+        runRemoval(mask, false)
+      },
       getSelectionDataUrl() {
         acceptPending()
         const floating = floatingRef.current
@@ -2250,6 +2313,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
       pasteImage,
       renderPreview,
       resetDocument,
+      runRemoval,
       secondary,
       stepHistory,
       updateSelection,
@@ -2705,36 +2769,6 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
         .finally(() => setObjectPending((count) => count - 1))
     },
     [currentLayers, doc, updateSelection],
-  )
-
-  /**
-   * The Remove Tool: fills what `mask` (one byte per pixel) covers on the active
-   * layer from its surroundings, as one undo step. The fill arrives later; it is
-   * dropped when the active layer changed meanwhile where it would go (another
-   * layer, another size, or other pixels there). Nothing to remove, or a failure,
-   * changes nothing.
-   */
-  const runRemoval = useCallback(
-    (mask: Uint8Array) => {
-      const layerId = layers()[activeRef.current]?.id
-      const before = doc().clone()
-      removePendingRef.current = true
-      setRemovePending(true)
-      const apply = (removal: Removal | null) => {
-        if (!removal || layers()[activeRef.current]?.id !== layerId) return
-        if (!regionUnchanged(doc(), before, removal.rect)) return
-        editActiveLayer((surface) => writeRegion(surface, removal.rect, removal.pixels))
-      }
-      removeObjectRef
-        .current(before.width, before.height, before.data, mask)
-        .then(apply, () => {})
-        .finally(() => {
-          removePendingRef.current = false
-          setRemovePending(false)
-          setRemoveTrail(null)
-        })
-    },
-    [doc, editActiveLayer, layers],
   )
 
   const handlePointerUp = useCallback(

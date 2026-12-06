@@ -180,6 +180,19 @@ describe('App keyboard shortcuts', () => {
     expect(selectionSize()).toBe('')
   })
 
+  it('removes the selection with Shift+Delete, by the Remove algorithm and not the erase colour', () => {
+    const { pixel, paintBlack, select } = setup()
+    paintBlack()
+    select()
+    // The Remove algorithm runs in the algorithms worker, which jsdom cannot start;
+    // what the shortcut must do is hand the selection to it, clearing the selection
+    // without painting the erase colour over it.
+    press('Delete', { shiftKey: true })
+    expect(selectionSize()).toBe('')
+    expect(pixel(10, 20)).toEqual(BLACK)
+    expect(pixel(129, 64)).toEqual(BLACK)
+  })
+
   describe('while Alt is held', () => {
     it('does not switch tools with tool-letter shortcuts', () => {
       setup()

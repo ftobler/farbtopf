@@ -584,6 +584,10 @@ function App() {
     canvasRef.current?.deleteSelection()
   }, [])
 
+  const handleRemoveSelection = useCallback(() => {
+    canvasRef.current?.removeSelection()
+  }, [])
+
   const handleInvertColors = useCallback(() => {
     canvasRef.current?.invertColors()
   }, [])
@@ -859,7 +863,10 @@ function App() {
         return
       }
       if (event.key === 'Delete') {
-        handleDeleteSelection()
+        // Shift+Delete removes the selection with the Remove Tool's algorithm,
+        // plain Delete fills it with the erase colour.
+        if (event.shiftKey) handleRemoveSelection()
+        else handleDeleteSelection()
         return
       }
 
@@ -898,6 +905,7 @@ function App() {
     handleCopyFromCanvas,
     handleCutFromCanvas,
     handleDeleteSelection,
+    handleRemoveSelection,
     handleOpenClick,
     openNewDialog,
     handleRedo,
