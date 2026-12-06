@@ -450,13 +450,12 @@ interface CanvasResizeDrag {
   handle: SelectionHandle
   /** The layers as they were when the drag started; every preview rebuilds from them. */
   source: DocSnapshot
-  /** Screen position of the frame's top-left when the drag started. */
-  frameLeft: number
-  frameTop: number
+  /** Screen position of the handle when it was grabbed: the canvas edges follow the pointer from here. */
+  startClient: Point
   startWidth: number
   startHeight: number
   startPan: Point
-  /** The pre-resize snapshot is pushed once, on the first move. */
+  /** The pre-resize snapshot is pushed once, on the first move that changes the size. */
   recorded: boolean
 }
 
@@ -631,6 +630,29 @@ function resizeRect(origin: Rect, handle: SelectionHandle, point: Point): Rect {
     if (handle.includes('n')) top = bottom - 1
     else bottom = top + 1
   }
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/**
+ * The edges of a `startWidth` x `startHeight` canvas whose `handle` is dragged by
+ * `delta`, in image pixels. The edges move with the pointer from the spot the handle
+ * was grabbed, so the border under the grabbed handle follows it exactly: pressing a
+ * handle and moving a pixel moves the border a pixel, never jumping to the cursor.
+ * The west and north edges are negative when the canvas grows past its own origin.
+ */
+function resizeCanvasEdges(handle: SelectionHandle, delta: Point, startWidth: number, startHeight: number): Rect {
+  let left = 0
+  let top = 0
+  let right = startWidth
+  let bottom = startHeight
+  if (handle.includes('w')) left = delta.x
+  if (handle.includes('e')) right = startWidth + delta.x
+  if (handle.includes('n')) top = delta.y
+  if (handle.includes('s')) bottom = startHeight + delta.y
+  if (handle.includes('w')) left = clamp(left, right - MAX_CANVAS, right - 1)
+  else if (handle.includes('e')) right = clamp(right, left + 1, left + MAX_CANVAS)
+  if (handle.includes('n')) top = clamp(top, bottom - MAX_CANVAS, bottom - 1)
+  else if (handle.includes('s')) bottom = clamp(bottom, top + 1, top + MAX_CANVAS)
   return { x: left, y: top, width: right - left, height: bottom - top }
 }
 
@@ -2962,9 +2984,6 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
       if (event.button !== 0) return
       event.preventDefault()
       event.stopPropagation()
-      const frame = event.currentTarget.closest('.canvas-frame')
-      if (!(frame instanceof HTMLElement)) return
-      const rect = frame.getBoundingClientRect()
       acceptPending()
       commitFloating()
       const { width, height } = doc()
@@ -2978,8 +2997,7 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
         pointerId: event.pointerId,
         handle,
         source,
-        frameLeft: rect.left,
-        frameTop: rect.top,
+        startClient: { x: event.clientX, y: event.clientY },
         startWidth: width,
         startHeight: height,
         startPan: pan,
@@ -2995,20 +3013,15 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
       if (!drag || drag.pointerId !== event.pointerId) return
       event.stopPropagation()
       const scale = zoom || 1
-      let left = 0
-      let top = 0
-      let right = drag.startWidth
-      let bottom = drag.startHeight
-      if (drag.handle.includes('w')) left = Math.round((event.clientX - drag.frameLeft) / scale)
-      if (drag.handle.includes('e')) right = Math.round((event.clientX - drag.frameLeft) / scale)
-      if (drag.handle.includes('n')) top = Math.round((event.clientY - drag.frameTop) / scale)
-      if (drag.handle.includes('s')) bottom = Math.round((event.clientY - drag.frameTop) / scale)
-      if (drag.handle.includes('w')) left = clamp(left, right - MAX_CANVAS, right - 1)
-      else if (drag.handle.includes('e')) right = clamp(right, left + 1, left + MAX_CANVAS)
-      if (drag.handle.includes('n')) top = clamp(top, bottom - MAX_CANVAS, bottom - 1)
-      else if (drag.handle.includes('s')) bottom = clamp(bottom, top + 1, top + MAX_CANVAS)
-
-      const rect = { x: left, y: top, width: right - left, height: bottom - top }
+      const delta = {
+        x: Math.round((event.clientX - drag.startClient.x) / scale),
+        y: Math.round((event.clientY - drag.startClient.y) / scale),
+      }
+      const rect = resizeCanvasEdges(drag.handle, delta, drag.startWidth, drag.startHeight)
+      // A drag that never moved is not a step of its own, and a move that is back
+      // where the canvas started changes nothing.
+      const unchanged = rect.x === 0 && rect.y === 0 && rect.width === drag.startWidth && rect.height === drag.startHeight
+      if (unchanged && !drag.recorded) return
       const resize = (bitmap: Bitmap, bottom: boolean) => resizeTo(bitmap, rect, bottom ? WHITE : undefined)
       const { layers: source, active } = drag.source
       // The first move records the stack the drag started from as the step; later
@@ -3029,10 +3042,10 @@ export const PaintCanvas = forwardRef<PaintCanvasHandle, PaintCanvasProps>(funct
         if (onPanChange) {
           let px = drag.startPan.x
           let py = drag.startPan.y
-          if (drag.handle.includes('w')) px = drag.startPan.x + (left * scale) / 2
-          else if (drag.handle.includes('e')) px = drag.startPan.x + ((right - drag.startWidth) * scale) / 2
-          if (drag.handle.includes('n')) py = drag.startPan.y + (top * scale) / 2
-          else if (drag.handle.includes('s')) py = drag.startPan.y + ((bottom - drag.startHeight) * scale) / 2
+          if (drag.handle.includes('w')) px = drag.startPan.x + (rect.x * scale) / 2
+          else if (drag.handle.includes('e')) px = drag.startPan.x + ((rect.width - drag.startWidth) * scale) / 2
+          if (drag.handle.includes('n')) py = drag.startPan.y + (rect.y * scale) / 2
+          else if (drag.handle.includes('s')) py = drag.startPan.y + ((rect.height - drag.startHeight) * scale) / 2
           onPanChange({ x: px, y: py })
         }
       })

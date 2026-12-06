@@ -1374,12 +1374,23 @@ describe('PaintCanvas', () => {
       return frame
     }
 
-    function dragHandle(container: HTMLElement, id: string, pointerId: number, x: number, y: number) {
+    /**
+     * Presses the middle of the `id` handle and drags it by `dx` and `dy` screen pixels.
+     * The middle of a handle is where the pointer grabs it, and the canvas border
+     * follows the pointer from there; a handle pokes past the frame edge, so the press
+     * is not on the border itself.
+     */
+    function dragHandle(container: HTMLElement, id: string, pointerId: number, dx: number, dy: number) {
       const element = container.querySelector(`.canvas-resize-handle-${id}`) as HTMLElement
       element.setPointerCapture = vi.fn()
-      fireEvent.pointerDown(element, { button: 0, pointerId, clientX: x, clientY: y })
-      fireEvent.pointerMove(element, { pointerId, clientX: x, clientY: y })
-      fireEvent.pointerUp(element, { pointerId, clientX: x, clientY: y })
+      const bounds = (container.querySelector('.canvas-frame') as HTMLElement).getBoundingClientRect()
+      const from = {
+        x: bounds.left + (id.includes('w') ? -4 : id.includes('e') ? bounds.width + 4 : bounds.width / 2),
+        y: bounds.top + (id.includes('n') ? -4 : id.includes('s') ? bounds.height + 4 : bounds.height / 2),
+      }
+      fireEvent.pointerDown(element, { button: 0, pointerId, clientX: from.x, clientY: from.y })
+      fireEvent.pointerMove(element, { pointerId, clientX: from.x + dx, clientY: from.y + dy })
+      fireEvent.pointerUp(element, { pointerId, clientX: from.x + dx, clientY: from.y + dy })
       return element
     }
 
@@ -1423,7 +1434,7 @@ describe('PaintCanvas', () => {
     it('resizes the document from a corner handle', () => {
       const { ref, container, onSizeChange } = setup('brush', 20, 20)
       mockFrame(container, 20, 20)
-      dragHandle(container, 'se', 9, 30, 25)
+      dragHandle(container, 'se', 9, 10, 5)
       expect(ref.current?.getSize()).toEqual({ width: 30, height: 25 })
       expect(onSizeChange).toHaveBeenLastCalledWith(30, 25)
     })
@@ -1431,7 +1442,7 @@ describe('PaintCanvas', () => {
     it('resizes the document from a side handle without touching the other axis', () => {
       const { ref, container, onSizeChange } = setup('brush', 20, 20)
       mockFrame(container, 20, 20)
-      dragHandle(container, 'e', 9, 35, 10)
+      dragHandle(container, 'e', 9, 15, 0)
       expect(ref.current?.getSize()).toEqual({ width: 35, height: 20 })
       expect(onSizeChange).toHaveBeenLastCalledWith(35, 20)
     })
@@ -1446,7 +1457,7 @@ describe('PaintCanvas', () => {
     it('enforces a minimum size of one pixel', () => {
       const { ref, container } = setup('brush', 20, 20)
       mockFrame(container, 20, 20)
-      dragHandle(container, 'e', 9, -50, 10)
+      dragHandle(container, 'e', 9, -50, 0)
       expect(ref.current?.getSize()).toEqual({ width: 1, height: 20 })
     })
 

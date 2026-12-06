@@ -10,6 +10,10 @@ import type { PaintCanvasHandle } from './PaintCanvas'
 const SIZE = 20
 const ZOOM = 2
 const START_PAN = { x: 10, y: -6 }
+/** How far past the frame edge a handle reaches, so where the pointer grabs it (index.css). */
+const POKE = 4
+/** The frame's top-left on screen, so the handles' screen points can be given absolute values. */
+const FRAME = { x: 100, y: 50 }
 
 /**
  * A 20 × 20 image at zoom 2. The workspace centres the image and shifts it by
@@ -47,16 +51,14 @@ function setup() {
   const frame = container.querySelector<HTMLElement>('.canvas-frame')
   if (!frame) throw new Error('frame not rendered')
   // The image's box on screen when the drag starts.
-  const frameLeft = 100
-  const frameTop = 50
   frame.getBoundingClientRect = () =>
     ({
-      x: frameLeft,
-      y: frameTop,
-      left: frameLeft,
-      top: frameTop,
-      right: frameLeft + SIZE * ZOOM,
-      bottom: frameTop + SIZE * ZOOM,
+      x: FRAME.x,
+      y: FRAME.y,
+      left: FRAME.x,
+      top: FRAME.y,
+      right: FRAME.x + SIZE * ZOOM,
+      bottom: FRAME.y + SIZE * ZOOM,
       width: SIZE * ZOOM,
       height: SIZE * ZOOM,
       toJSON: () => ({}),
@@ -76,23 +78,37 @@ function setup() {
     }
   }
 
-  /** Drags a resize handle through screen points, feeding each reported pan back in like the app does. */
-  const drag = (id: string, ...points: [number, number][]) => {
+  /** The screen point in the middle of handle `id`, where a press grabs it. */
+  const grab = (id: string): [number, number] => [
+    FRAME.x + (id.includes('w') ? -POKE : id.includes('e') ? SIZE * ZOOM + POKE : (SIZE * ZOOM) / 2),
+    FRAME.y + (id.includes('n') ? -POKE : id.includes('s') ? SIZE * ZOOM + POKE : (SIZE * ZOOM) / 2),
+  ]
+
+  /**
+   * Presses the middle of handle `id` and drags it by screen-pixel offsets from that
+   * press, feeding each reported pan back in like the app does. The canvas border
+   * follows the pointer from the grab, so the offsets are all that matters.
+   */
+  const drag = (id: string, ...offsets: [number, number][]) => {
     const handle = container.querySelector<HTMLElement>(`.canvas-resize-handle-${id}`)
     if (!handle) throw new Error(`no ${id} handle`)
     handle.setPointerCapture = vi.fn()
-    const [first] = points
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: first[0], clientY: first[1] })
-    for (const [x, y] of points) {
-      fireEvent.pointerMove(handle, { pointerId: 7, clientX: x, clientY: y })
+    const from = grab(id)
+    const at = (offset: [number, number]) => ({
+      pointerId: 7,
+      clientX: from[0] + offset[0],
+      clientY: from[1] + offset[1],
+    })
+    fireEvent.pointerDown(handle, { button: 0, ...at([0, 0]) })
+    for (const offset of offsets) {
+      fireEvent.pointerMove(handle, at(offset))
       const reported = onPanChange.mock.calls.at(-1)?.[0]
       if (reported) {
         pan = reported
         rerender(element())
       }
     }
-    const last = points.at(-1) ?? first
-    fireEvent.pointerUp(handle, { pointerId: 7, clientX: last[0], clientY: last[1] })
+    fireEvent.pointerUp(handle, at(offsets.at(-1) ?? [0, 0]))
   }
 
   /** Opens a resize drag whose moves can be inspected one at a time. */
@@ -100,32 +116,39 @@ function setup() {
     const handle = container.querySelector<HTMLElement>(`.canvas-resize-handle-${id}`)
     if (!handle) throw new Error(`no ${id} handle`)
     handle.setPointerCapture = vi.fn()
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 7, clientX: 0, clientY: 0 })
-    const move = ([x, y]: [number, number]) => {
-      fireEvent.pointerMove(handle, { pointerId: 7, clientX: x, clientY: y })
+    const from = grab(id)
+    const at = (offset: [number, number]) => ({
+      pointerId: 7,
+      clientX: from[0] + offset[0],
+      clientY: from[1] + offset[1],
+    })
+    fireEvent.pointerDown(handle, { button: 0, ...at([0, 0]) })
+    const step = (offset: [number, number]) => {
+      fireEvent.pointerMove(handle, at(offset))
       const reported = onPanChange.mock.calls.at(-1)?.[0]
       if (reported) {
         pan = reported
         rerender(element())
       }
     }
-    const up = ([x, y]: [number, number]) => fireEvent.pointerUp(handle, { pointerId: 7, clientX: x, clientY: y })
-    return { move, up }
+    return { move: step, up: (offset: [number, number]) => fireEvent.pointerUp(handle, at(offset)) }
   }
   return { ref, edges, drag, resize, onPanChange, onLayersChange }
 }
 
-// Screen coordinates of the image's edges at the start: x 100..140, y 50..90.
+// The image's edges, relative to the centre of the workspace: at the start the frame
+// spans x 100..140 and y 50..90 on screen, and its centre sits at `pan` from the
+// workspace centre, so `edges()` is that centre less and plus half the image's size.
 describe('PaintCanvas canvas resize handles keep the opposite edge in place', () => {
   it.each<[string, [number, number], 'left' | 'right' | 'top' | 'bottom', 'left' | 'right' | 'top' | 'bottom']>([
-    ['e', [160, 70], 'left', 'right'],
-    ['w', [80, 70], 'right', 'left'],
-    ['s', [120, 110], 'top', 'bottom'],
-    ['n', [120, 30], 'bottom', 'top'],
-  ])('%s handle', (id, to, pinned, moved) => {
+    ['e', [20, 0], 'left', 'right'],
+    ['w', [-20, 0], 'right', 'left'],
+    ['s', [0, 20], 'top', 'bottom'],
+    ['n', [0, -20], 'bottom', 'top'],
+  ])('%s handle', (id, offset, pinned, moved) => {
     const { ref, edges, drag } = setup()
     const before = edges()
-    drag(id, to)
+    drag(id, offset)
     const after = edges()
     expect(ref.current?.getSize()).not.toEqual({ width: SIZE, height: SIZE })
     expect(after[pinned]).toBe(before[pinned])
@@ -134,14 +157,14 @@ describe('PaintCanvas canvas resize handles keep the opposite edge in place', ()
   })
 
   it.each<[string, [number, number], ('left' | 'right' | 'top' | 'bottom')[]]>([
-    ['se', [160, 110], ['left', 'top']],
-    ['nw', [80, 30], ['right', 'bottom']],
-    ['ne', [160, 30], ['left', 'bottom']],
-    ['sw', [80, 110], ['right', 'top']],
-  ])('%s corner', (id, to, pinned) => {
+    ['se', [20, 20], ['left', 'top']],
+    ['nw', [-20, -20], ['right', 'bottom']],
+    ['ne', [20, -20], ['left', 'bottom']],
+    ['sw', [-20, 20], ['right', 'top']],
+  ])('%s corner', (id, offset, pinned) => {
     const { ref, edges, drag } = setup()
     const before = edges()
-    drag(id, to)
+    drag(id, offset)
     expect(ref.current?.getSize()).toEqual({ width: 30, height: 30 })
     const after = edges()
     for (const edge of pinned) expect(after[edge]).toBe(before[edge])
@@ -149,14 +172,14 @@ describe('PaintCanvas canvas resize handles keep the opposite edge in place', ()
 
   it('leaves the cross axis alone for a side handle', () => {
     const { drag, onPanChange } = setup()
-    drag('e', [160, 70])
+    drag('e', [20, 0])
     expect(onPanChange).toHaveBeenLastCalledWith({ x: START_PAN.x + 20 / 2, y: START_PAN.y })
   })
 
   it('keeps the edge pinned through a drag that grows and then shrinks', () => {
     const { ref, edges, drag } = setup()
     const before = edges()
-    drag('w', [80, 70], [60, 70], [120, 70])
+    drag('w', [-20, 0], [-40, 0], [20, 0])
     expect(ref.current?.getSize()).toEqual({ width: 10, height: SIZE })
     expect(edges().right).toBe(before.right)
     expect(edges().left).toBe(before.left + 20)
@@ -165,7 +188,7 @@ describe('PaintCanvas canvas resize handles keep the opposite edge in place', ()
   it('keeps the edge pinned when the size is clamped to one pixel', () => {
     const { ref, edges, drag } = setup()
     const before = edges()
-    drag('n', [120, 500])
+    drag('n', [0, 400])
     expect(ref.current?.getSize()).toEqual({ width: SIZE, height: 1 })
     expect(edges().bottom).toBe(before.bottom)
   })
@@ -176,12 +199,12 @@ describe('PaintCanvas canvas resize publishes layer thumbnails', () => {
     const { ref, resize, onLayersChange } = setup()
     act(() => ref.current?.addLayer())
     const drag = resize('e')
-    drag.move([150, 70])
-    drag.move([160, 70])
+    drag.move([10, 0])
+    drag.move([20, 0])
     const afterTwoMoves = onLayersChange.mock.calls.length
-    drag.move([170, 70])
-    drag.move([180, 70])
-    drag.move([190, 70])
+    drag.move([30, 0])
+    drag.move([40, 0])
+    drag.move([50, 0])
     expect(onLayersChange.mock.calls.length).toBe(afterTwoMoves)
   })
 
@@ -189,14 +212,14 @@ describe('PaintCanvas canvas resize publishes layer thumbnails', () => {
     const { ref, resize, onLayersChange } = setup()
     act(() => ref.current?.addLayer())
     const drag = resize('e')
-    drag.move([150, 70])
-    drag.move([160, 70])
+    drag.move([10, 0])
+    drag.move([20, 0])
     // No move publishes the resized stack: the last published thumbnails still
     // show the pre-drag size.
     const beforeUp = onLayersChange.mock.calls.at(-1)?.[0] ?? []
     expect(beforeUp.map((layer) => layer.thumbnail.width)).toEqual([SIZE, SIZE])
     const during = onLayersChange.mock.calls.length
-    drag.up([160, 70])
+    drag.up([20, 0])
     expect(onLayersChange.mock.calls.length).toBeGreaterThan(during)
     expect(ref.current?.getSize()).toEqual({ width: 30, height: SIZE })
     const published = onLayersChange.mock.calls.at(-1)?.[0] ?? []
