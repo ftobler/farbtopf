@@ -16,6 +16,9 @@
   --shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
   --checker-a: #ffffff;
   --checker-b: #dfe3e8;
+  /* The selection frame's marching ants: fixed colours, so they show on any image. */
+  --selection-ant-dark: rgba(0, 0, 0, 0.85);
+  --selection-ant-light: rgba(255, 255, 255, 0.85);
   --glass-bg: color-mix(in srgb, var(--surface) 80%, transparent);
   --glass-blur: blur(10px);
 }
@@ -1062,13 +1065,21 @@ label {
   border: 1px solid #000;
 }
 
+/*
+ * A selection's frame: MS Paint's marching ants, held still. Every edge is a 1px
+ * line of alternating dark and light dashes, never a solid line, so the frame reads
+ * as a selection and not as geometry drawn into the image. The dashes alternate
+ * colours, so they show against light pixels and dark pixels alike.
+ */
 .selection-overlay {
   position: absolute;
   pointer-events: none;
   box-sizing: border-box;
-  border: 1px dashed rgba(0, 0, 0, 0.85);
-  outline: 1px solid rgba(255, 255, 255, 0.85);
-  outline-offset: -2px;
+  background:
+    repeating-linear-gradient(90deg, var(--selection-ant-dark) 0 2px, var(--selection-ant-light) 2px 4px) top left / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, var(--selection-ant-dark) 0 2px, var(--selection-ant-light) 2px 4px) bottom left / 100% 1px no-repeat,
+    repeating-linear-gradient(0deg, var(--selection-ant-dark) 0 2px, var(--selection-ant-light) 2px 4px) left top / 1px 100% no-repeat,
+    repeating-linear-gradient(0deg, var(--selection-ant-dark) 0 2px, var(--selection-ant-light) 2px 4px) right top / 1px 100% no-repeat;
 }
 
 .selection-mask {
@@ -1187,12 +1198,13 @@ label {
 .canvas-resize-handle-sw { left: -4px; top: calc(100% + 4px); cursor: nesw-resize; }
 .canvas-resize-handle-w { left: -4px; top: 50%; cursor: ew-resize; }
 
+/* The stem to the rotate handle: dashed like the frame, since it lies over the image. */
 .selection-rotate-line {
   position: absolute;
   left: 50%;
   top: -20px;
   height: 20px;
-  border-left: 1px solid var(--accent);
+  border-left: 1px dashed var(--accent);
   transform: translateX(-50%);
 }
 
